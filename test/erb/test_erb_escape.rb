@@ -39,12 +39,44 @@ class TestERBEscape < Test::Unit::TestCase
     assert_nil(ERB::Util.method(:html_escape).source_location)
   end if RUBY_ENGINE == 'ruby'
 
+  def test_html_escape_non_asciicompat_encoding
+    ["UTF-16LE", "UTF-16BE", "UTF-32LE", "UTF-32BE", "ISO-2022-JP"].each do |name|
+      unescaped = "\u3042<&>\"'".encode(name)
+      assert_equal("\u3042&lt;&amp;&gt;&quot;&#39;".encode(name),
+                   ERB::Util.html_escape(unescaped),
+                   "encoding: #{name}")
+    end
+
+    # Nothing to escape: the argument is returned as it is.
+    unescaped = "abc".encode("UTF-16LE")
+    assert_equal(unescaped, ERB::Util.html_escape(unescaped))
+  end
+
+  def test_html_escape_non_asciicompat_encoding_invalid
+    assert_raise(ArgumentError) do
+      ERB::Util.html_escape("\x3C\x00\x00".b.force_encoding("UTF-16LE"))
+    end
+  end if RUBY_ENGINE == 'ruby' && ERB::Util.method(:html_escape).source_location.nil?
+
   def test_util_html_escape_in_ractor
     assert_ractor(<<~RUBY, require: 'erb')
       r = Ractor.new do
         ERB::Util.html_escape("<script>")
       end
       assert_equal("&lt;script&gt;", r.value)
+
+      # Non-ASCII-compatible strings are escaped without calling
+      # CGI.escapeHTML, which reads a non-shareable constant.
+      r = Ractor.new do
+        ["UTF-16LE", "UTF-16BE", "UTF-32LE", "UTF-32BE", "ISO-2022-JP"].map do |name|
+          ERB::Util.html_escape("\\u3042<&>".encode(name))
+        end
+      end
+      escaped = r.value
+      assert_equal(["UTF-16LE", "UTF-16BE", "UTF-32LE", "UTF-32BE", "ISO-2022-JP"],
+                   escaped.map {|s| s.encoding.name })
+      assert_equal(["\\u3042&lt;&amp;&gt;"] * 5,
+                   escaped.map {|s| s.encode("UTF-8") })
     RUBY
   end
 

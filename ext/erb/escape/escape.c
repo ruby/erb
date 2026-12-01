@@ -6,9 +6,6 @@ typedef long rb_len_t;
 # define RB_LEN_MAX LONG_MAX
 #endif
 
-static VALUE rb_cCGI;
-static ID id_escapeHTML;
-
 #define HTML_ESCAPE_MAX_LEN 6
 
 static const bool html_escape_table[UCHAR_MAX+1] = {
@@ -385,6 +382,60 @@ optimized_escape_html(VALUE str)
 }
 
 /*
+ * Escapes an HTML string whose encoding is not ASCII-compatible, such as
+ * UTF-16LE or ISO-2022-JP.
+ *
+ * optimized_escape_html() scans bytes, which only works when the characters
+ * to escape are encoded as single bytes.  So escape a copy converted to UTF-8
+ * instead, and convert the result back to the original encoding.
+ *
+ * This must not be delegated to CGI.escapeHTML, which falls back to Ruby code
+ * that reads a non-shareable constant for those encodings: that raises
+ * Ractor::IsolationError in a non-main Ractor, while this extension declares
+ * itself Ractor-safe.
+ */
+static VALUE
+escape_html_non_asciicompat(VALUE str)
+{
+    rb_encoding *enc = rb_enc_get(str);
+
+    if (rb_enc_str_coderange(str) == ENC_CODERANGE_BROKEN) {
+        /* Do not let the byte-oriented fallback below corrupt the string. */
+        rb_raise(rb_eArgError, "invalid byte sequence in %s", rb_enc_name(enc));
+    }
+
+    VALUE converted = rb_str_conv_enc(str, enc, rb_utf8_encoding());
+    if (!NIL_P(converted) &&
+        rb_enc_str_coderange(converted) != ENC_CODERANGE_BROKEN) {
+        VALUE escaped = optimized_escape_html(converted);
+        if (escaped == converted) {
+            /* Nothing to escape.  Return the original string as it is. */
+            return str;
+        }
+        VALUE result = rb_str_conv_enc(escaped, rb_utf8_encoding(), enc);
+        if (!NIL_P(result) &&
+            rb_enc_str_coderange(result) != ENC_CODERANGE_BROKEN) {
+            return result;
+        }
+    }
+
+    /*
+     * +str+ has no converter to UTF-8 (e.g. UTF-7), or holds characters that
+     * cannot be represented in UTF-8.  The characters to escape are plain
+     * ASCII in such encodings, so escape the raw bytes and tag the result
+     * with the original encoding.
+     */
+    VALUE binary = rb_str_dup(str);
+    rb_enc_associate(binary, rb_ascii8bit_encoding());
+    VALUE escaped = optimized_escape_html(binary);
+    if (escaped == binary) {
+        return str;
+    }
+    rb_enc_associate(escaped, enc);
+    return escaped;
+}
+
+/*
  * ERB::Util.html_escape is similar to CGI.escapeHTML but different in the following two parts:
  *
  * * ERB::Util.html_escape converts an argument with #to_s first (only if it's not T_STRING)
@@ -401,7 +452,7 @@ erb_escape_html(VALUE self, VALUE str)
         return optimized_escape_html(str);
     }
     else {
-        return rb_funcall(rb_cCGI, id_escapeHTML, 1, str);
+        return escape_html_non_asciicompat(str);
     }
 }
 
@@ -415,7 +466,4 @@ Init_escape(void)
     VALUE rb_cERB = rb_define_class("ERB", rb_cObject);
     VALUE rb_mEscape = rb_define_module_under(rb_cERB, "Escape");
     rb_define_module_function(rb_mEscape, "html_escape", erb_escape_html, 1);
-
-    rb_cCGI = rb_define_class("CGI", rb_cObject);
-    id_escapeHTML = rb_intern("escapeHTML");
 }
