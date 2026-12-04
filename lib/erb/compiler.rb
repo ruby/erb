@@ -228,47 +228,177 @@ class ERB::Compiler # :nodoc:
 
   Scanner.default_scanner = TrimScanner
 
+  # Loaded up front, not when first needed, so that compiling in a Ractor
+  # never calls require. Only scanners with custom tags use it.
   begin
     require 'strscan'
   rescue LoadError
-  else
-    class SimpleScanner < Scanner # :nodoc:
-      def scan
-        stag_reg = (stags == DEFAULT_STAGS) ? /(.*?)(<%[%=#]?|\z)/m : /(.*?)(#{stags.join('|')}|\z)/m
-        etag_reg = (etags == DEFAULT_ETAGS) ? /(.*?)(%%?>|\z)/m : /(.*?)(#{etags.join('|')}|\z)/m
-        scanner = StringScanner.new(@src)
-        while ! scanner.eos?
-          scanner.scan(@stag ? etag_reg : stag_reg)
-          yield(scanner[1])
-          yield(scanner[2])
+  end
+
+  # SimpleScanner and ExplicitScanner find tags by searching for the bytes
+  # "<%" and "%>", then looking at the byte on either side. The compiler
+  # scans a binary (String#b) copy of the template, so byte offsets are
+  # character offsets and every tag is plain ASCII.
+  module ByteScanning # :nodoc:
+    PERCENT = '%'.ord
+    DASH    = '-'.ord
+    SPACE   = ' '.ord
+    TAB     = "\t".ord
+    CR      = "\r".ord
+    LF      = "\n".ord
+
+    # The byte after "<%" picks the start tag; anything else means plain "<%".
+    STAG_AFTER = { PERCENT => '<%%', '='.ord => '<%=', '#'.ord => '<%#' }.freeze
+
+    private
+
+    def default_tags?
+      stags == Scanner::DEFAULT_STAGS && etags == Scanner::DEFAULT_ETAGS
+    end
+  end
+
+  class SimpleScanner < Scanner # :nodoc:
+    include ByteScanning
+
+    def scan(&block)
+      return scan_with_regexp(&block) unless default_tags?
+
+      pos = 0
+      while pos < @src.bytesize
+        if @stag
+          # Inside a tag: find "%>", or "%%>" (a literal "%>").
+          tag_start = @src.byteindex('%>', pos) or break
+          if tag_start > pos && @src.getbyte(tag_start - 1) == PERCENT
+            tag_start -= 1
+            tag = '%%>'
+          else
+            tag = '%>'
+          end
+        else
+          # Outside a tag: find "<%", "<%%", "<%=" or "<%#".
+          tag_start = @src.byteindex('<%', pos) or break
+          tag = STAG_AFTER.fetch(@src.getbyte(tag_start + 2), '<%')
         end
+
+        yield @src.byteslice(pos, tag_start - pos) if tag_start > pos
+        yield tag
+        pos = tag_start + tag.bytesize
+      end
+      yield @src.byteslice(pos, @src.bytesize - pos) if pos < @src.bytesize
+    end
+
+    private
+
+    # Used only when a subclass overrides #stags or #etags.
+    def scan_with_regexp
+      stag_reg = /(.*?)(#{stags.join('|')}|\z)/m
+      etag_reg = /(.*?)(#{etags.join('|')}|\z)/m
+      scanner = StringScanner.new(@src)
+      while ! scanner.eos?
+        scanner.scan(@stag ? etag_reg : stag_reg)
+        yield(scanner[1])
+        yield(scanner[2])
       end
     end
-    Scanner.register_scanner(SimpleScanner, nil, false)
+  end
+  Scanner.register_scanner(SimpleScanner, nil, false)
 
-    class ExplicitScanner < Scanner # :nodoc:
-      def scan
-        stag_reg = /(.*?)(^[ \t]*<%-|<%-|#{stags.join('|')}|\z)/m
-        etag_reg = /(.*?)(-%>|#{etags.join('|')}|\z)/m
-        scanner = StringScanner.new(@src)
-        while ! scanner.eos?
-          scanner.scan(@stag ? etag_reg : stag_reg)
-          yield(scanner[1])
+  # trim_mode: '-'. Adds "<%-", which also drops the indentation before it
+  # when it starts a line, and "-%>", which also drops the newline after it.
+  class ExplicitScanner < Scanner # :nodoc:
+    include ByteScanning
 
-          elem = scanner[2]
-          if /[ \t]*<%-/ =~ elem
-            yield('<%')
-          elsif elem == '-%>'
-            yield('%>')
-            yield(:cr) if scanner.scan(/(\r?\n|\z)/)
+    def scan(&block)
+      return scan_with_regexp(&block) unless default_tags?
+
+      pos = 0
+      while pos < @src.bytesize
+        if @stag
+          # Inside a tag: find "%>", "%%>" (a literal "%>") or "-%>".
+          tag_start = @src.byteindex('%>', pos) or break
+          tag_end = tag_start + 2
+          case tag_start > pos && @src.getbyte(tag_start - 1)
+          when PERCENT then tag_start -= 1; tag = '%%>'
+          when DASH    then tag_start -= 1; tag = '-%>'
+          else              tag = '%>'
+          end
+        else
+          # Outside a tag: find "<%", "<%%", "<%=", "<%#" or "<%-".
+          tag_start = @src.byteindex('<%', pos) or break
+          if @src.getbyte(tag_start + 2) == DASH
+            tag = '<%-'
+            tag_end = tag_start + 3
+            tag_start = indentation_start(tag_start, pos)
           else
-            yield(elem)
+            tag = STAG_AFTER.fetch(@src.getbyte(tag_start + 2), '<%')
+            tag_end = tag_start + tag.bytesize
           end
         end
+
+        yield @src.byteslice(pos, tag_start - pos) if tag_start > pos
+        pos = tag_end
+        case tag
+        when '<%-'
+          yield '<%'
+        when '-%>'
+          yield '%>'
+          if (newline = newline_size(pos))
+            yield :cr
+            pos += newline
+          end
+        else
+          yield tag
+        end
+      end
+      yield @src.byteslice(pos, @src.bytesize - pos) if pos < @src.bytesize
+    end
+
+    private
+
+    # Where the text before a "<%-" at +tag_start+ ends: before the spaces
+    # and tabs leading up to it if they start a line, otherwise at the tag.
+    # +pos+ counts as a line start, as ^ does in StringScanner, so
+    # "<% a %>  <%- b %>" drops those two spaces too.
+    def indentation_start(tag_start, pos)
+      i = tag_start
+      i -= 1 while i > pos && (@src.getbyte(i - 1) == SPACE || @src.getbyte(i - 1) == TAB)
+      i == pos || @src.getbyte(i - 1) == LF ? i : tag_start
+    end
+
+    # Size of the "\n" or "\r\n" at +pos+, 0 at the end of the template,
+    # nil if anything else follows.
+    def newline_size(pos)
+      if @src.getbyte(pos) == LF
+        1
+      elsif @src.getbyte(pos) == CR && @src.getbyte(pos + 1) == LF
+        2
+      elsif pos == @src.bytesize
+        0
       end
     end
-    Scanner.register_scanner(ExplicitScanner, '-', false)
+
+    # Used only when a subclass overrides #stags or #etags.
+    def scan_with_regexp
+      stag_reg = /(.*?)(^[ \t]*<%-|<%-|#{stags.join('|')}|\z)/m
+      etag_reg = /(.*?)(-%>|#{etags.join('|')}|\z)/m
+      scanner = StringScanner.new(@src)
+      while ! scanner.eos?
+        scanner.scan(@stag ? etag_reg : stag_reg)
+        yield(scanner[1])
+
+        elem = scanner[2]
+        if /[ \t]*<%-/ =~ elem
+          yield('<%')
+        elsif elem == '-%>'
+          yield('%>')
+          yield(:cr) if scanner.scan(/(\r?\n|\z)/)
+        else
+          yield(elem)
+        end
+      end
+    end
   end
+  Scanner.register_scanner(ExplicitScanner, '-', false)
 
   class Buffer # :nodoc:
     def initialize(compiler, enc=nil, frozen=nil)

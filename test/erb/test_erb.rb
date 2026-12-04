@@ -512,6 +512,34 @@ EOS
    assert_equal(ans, ERB.new(src, trim_mode: '-%').result)
   end
 
+  def test_literal_etag_inside_tag
+    assert_equal("-%>", @erb.new("<%= '-%%>' %>").result)
+    assert_equal("-%>", @erb.new("<%= '-%%>' %>", trim_mode: '-').result)
+    assert_equal("%%>", @erb.new("<%= '%%%>' %>").result)
+    assert_equal("%%>", @erb.new("<%= '%%%>' %>", trim_mode: '-').result)
+  end
+
+  def test_etags_outside_tag_are_text
+    assert_equal("50%> 5%%> <%= x %>", @erb.new("50%> 5%%> <%%= x %>").result)
+    assert_equal("50%> 5-%> <%= x %>", @erb.new("50%> 5-%> <%%= x %>", trim_mode: '-').result)
+  end
+
+  def test_explicit_trim_newline_after_etag
+    assert_equal("ab", ERB.new("a<% -%>\nb", trim_mode: '-').result)
+    assert_equal("ab", ERB.new("a<% -%>\r\nb", trim_mode: '-').result)
+    assert_equal("a", ERB.new("a<% -%>", trim_mode: '-').result)
+    assert_equal("a\rb", ERB.new("a<% -%>\rb", trim_mode: '-').result)
+    assert_equal("a b", ERB.new("a<% -%> b", trim_mode: '-').result)
+  end
+
+  def test_explicit_trim_indentation_before_stag
+    assert_equal("a\nx", ERB.new("a\n \t<%- %>x", trim_mode: '-').result)
+    assert_equal("a  x", ERB.new("a  <%- %>x", trim_mode: '-').result)
+    assert_equal("x", ERB.new("  <%- %>x", trim_mode: '-').result)
+    # Blanks right after another tag are trimmed too, even mid-line.
+    assert_equal("x", ERB.new("<% %>  <%- %>x", trim_mode: '-').result)
+  end
+
   def test_url_encode
     assert_equal("Programming%20Ruby%3A%20%20The%20Pragmatic%20Programmer%27s%20Guide",
                  ERB::Util.url_encode("Programming Ruby:  The Pragmatic Programmer's Guide"))
