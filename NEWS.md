@@ -2,7 +2,9 @@
 
 ## 6.1.0
 
-* Speedup `ERB::Util.html_escape` with SIMD on `x86_64` and `aarch64` platforms.
+* Speedup `ERB::Util.html_escape` with SIMD on `x86_64` and `aarch64` platforms. Set `ERB_DISABLE_SIMD` when building the extension to opt out. https://github.com/ruby/erb/pull/136 https://github.com/ruby/erb/pull/140
+* Fix magic comment detection reading past the end of a `<%# %>` tag https://github.com/ruby/erb/pull/152
+* Skip `to_s` for String arguments in the pure-Ruby `ERB::Util.html_escape`, matching the C extension https://github.com/ruby/erb/pull/143
 
 ## 6.0.7
 
