@@ -512,6 +512,13 @@ EOS
    assert_equal(ans, ERB.new(src, trim_mode: '-%').result)
   end
 
+  def test_explicit_keep_blanks_between_tags
+    src = "<%= 1 %> <%- x = 2 -%> <%= x %> <%- x = 3 %>\n  <%- x = 4 -%>\n<%= x %>\n"
+    ans = "1  2 \n4\n"
+    assert_equal(ans, ERB.new(src, trim_mode: '-').result)
+    assert_equal(ans, ERB.new(src, trim_mode: '%-').result)
+  end
+
   def test_url_encode
     assert_equal("Programming%20Ruby%3A%20%20The%20Pragmatic%20Programmer%27s%20Guide",
                  ERB::Util.url_encode("Programming Ruby:  The Pragmatic Programmer's Guide"))
