@@ -602,6 +602,19 @@ EOS
     end
   end
 
+  def test_frozen_string_literal_lineno
+    src = "<%# frozen_string_literal: true %>\n<%= __LINE__ %>\n<% raise('lineno') %>"
+    assert_equal("\n2\n", @erb.new(src.sub(/<% raise.*/, '')).result)
+
+    erb = @erb.new(src)
+    e = assert_raise(RuntimeError) { erb.result }
+    assert_match(/\A\(erb\):3\b/, e.backtrace[0].to_s)
+
+    erb.filename = 'test.erb'
+    e = assert_raise(RuntimeError) { erb.def_class.new.result }
+    assert_match(/\Atest\.erb:3\b/, e.backtrace[0].to_s)
+  end
+
   def test_result_with_hash
     erb = @erb.new("<%= foo %>")
     assert_equal("1", erb.result_with_hash(foo: "1"))

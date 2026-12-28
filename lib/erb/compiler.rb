@@ -275,8 +275,15 @@ class ERB::Compiler # :nodoc:
       @compiler = compiler
       @line = []
       @script = +''
-      @script << "#coding:#{enc}\n" if enc
-      @script << "#frozen-string-literal:#{frozen}\n" unless frozen.nil?
+      if enc && !frozen.nil?
+        # Keep these on one line, ERB#result assumes that the template starts
+        # on the second line of the script.
+        @script << "#-*- coding:#{enc}; frozen-string-literal:#{frozen} -*-\n"
+      elsif enc
+        @script << "#coding:#{enc}\n"
+      elsif !frozen.nil?
+        @script << "#frozen-string-literal:#{frozen}\n"
+      end
       @compiler.pre_cmd.each do |x|
         push(x)
       end
