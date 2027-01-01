@@ -250,7 +250,9 @@ class ERB::Compiler # :nodoc:
       def scan
         stag_reg = /(.*?)(^[ \t]*<%-|<%-|#{stags.join('|')}|\z)/m
         etag_reg = /(.*?)(-%>|#{etags.join('|')}|\z)/m
-        scanner = StringScanner.new(@src)
+        # fixed_anchor makes ^ match only at the beginning of a line,
+        # not at the current position of the scanner.
+        scanner = StringScanner.new(@src, fixed_anchor: true)
         while ! scanner.eos?
           scanner.scan(@stag ? etag_reg : stag_reg)
           yield(scanner[1])
