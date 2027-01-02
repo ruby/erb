@@ -841,7 +841,7 @@ class ERB
   #
   # This value allows [blank line control][blank line control]:
   #
-  # - `'-'`: Omit each blank line ending with `'%>'`.
+  # - `'-'`: Omit each blank line ending with `'-%>'`.
   #
   # Other values allow [newline control][newline control]:
   #
