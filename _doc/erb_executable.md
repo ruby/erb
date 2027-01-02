@@ -159,7 +159,7 @@ The values for the option are:
   see [execution tag shorthand][execution tag shorthand].
 - `'1'`, meaning `'%>'`: enable execution tag shorthand and omit newline for each line ending with `'%>'`;
   see [suppressing unwanted newlines][suppressing unwanted newlines].
-- `'2'`, meaning `'<>'`:  to suppress the trailing newline for each line
+- `'2'`, meaning `'%<>'`: enable execution tag shorthand and omit newline for each line
   that both begins with `'<%'` and ends with `'%>'`;
   see [suppressing unwanted newlines][suppressing unwanted newlines].
 - `'-'`, meaning `'%-'`: enable execution tag shorthand and omit each blank line ending with `'-%>'`.

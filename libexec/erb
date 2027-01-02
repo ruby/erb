@@ -115,7 +115,7 @@ Options:
   -P                       Disable execution tag shorthand (for lines beginning with '%').
   -r library               Load the named library.
   -T trim_mode             Specify trim_mode:
-                           '0' means '%'; '1' means '%>'; '2' means '<>'; '-' means '%-'.
+                           '0' means '%'; '1' means '%>'; '2' means '%<>'; '-' means '%-'.
   -U                       Set default encoding to UTF-8.
   -v                       Set $VERBOSE to enable debugging,
               --version    Print ERB version string and exit.
