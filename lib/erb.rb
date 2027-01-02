@@ -1149,8 +1149,9 @@ class ERB
       raise ArgumentError, "not initialized"
     end
     src = self.src.sub(/^(?!#|$)/) {"def #{methodname}\n"} << "\nend\n"
+    lineno = @lineno - 1
     mod.module_eval do
-      eval(src, binding, fname, -1)
+      eval(src, binding, fname, lineno)
     end
   end
 

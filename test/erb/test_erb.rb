@@ -344,6 +344,17 @@ EOS
     assert_match(/\Atest fname:1\b/, e.backtrace[0])
   end
 
+  def test_def_method_with_lineno
+    klass = Class.new
+    erb = ERB.new("<% raise ::TestERB::MyError %>")
+    erb.lineno = 100
+    erb.def_method(klass, 'my_error', 'test fname')
+    e = assert_raise(::TestERB::MyError) {
+       klass.new.my_error
+    }
+    assert_match(/\Atest fname:101\b/, e.backtrace[0])
+  end
+
   def test_def_module
     klass = Class.new
     klass.include ERB.new('<%= val %>').def_module('render(val)')
